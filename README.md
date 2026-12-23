@@ -47,9 +47,9 @@ on. When it is not, the page plays a scripted demo instead. The
 [console](ministers/console.html) shows every LLM call, latency and fallback.
 There is no evaluation of decision quality yet.
 
-### Other work — interactive decks
+### Chapters 04 to 09 — interactive decks
 
-Each card in the homepage's *Other work* section opens a short slide deck
+Chapters 04 to 09 on the homepage each open a short slide deck
 (`projects/<name>/`, arrow keys or swipe) with one interactive piece:
 
 - [Precedent](https://dxj1031.github.io/personal-page/projects/precedent/): solo course project, a research agent that confirms the question first and backs every claim with a checked quote; watch the demo video or step through the animated slides.
