@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#06070c">
+<title>Heard, Not Said — Xiaojie Deng</title>
+<meta name="description" content="Why an audio-visual LLM stops reporting what it hears once video is added: a 2,040-run baseline and controlled diagnostics on Qwen2.5-Omni-3B.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../deck.css">
+<style>
+  .clips { display: grid; grid-template-columns: repeat(20, minmax(0, 33px)); gap: 5px; margin-top: 18px; margin-bottom: 12px; }
+  /* deck.css left-aligns these to the slide edge; keep them on the 1100px column */
+  .slide > .kicker, .slide > ul.points { margin-left: auto; margin-right: auto; max-width: 1100px; }
+  ul.points li { max-width: 70ch; }
+  .clips i, .key i { display: block; border-radius: 4px; border: 1.5px solid transparent; transition: background-color .25s, border-color .25s; }
+  .clips i { aspect-ratio: 1; }
+  .key { display: flex; flex-wrap: wrap; gap: 8px 20px; font: 12px/1.4 var(--mono); color: var(--muted); }
+  .key span { display: inline-flex; align-items: center; gap: 8px; }
+  .key i { width: 14px; height: 14px; }
+  /* fill, stripes and outline differ, so colour is not the only cue */
+  i.hit { background: #6f8cff; }
+  i.mid { background: repeating-linear-gradient(45deg, #e8a35c 0 3px, rgba(232,163,92,.25) 3px 6px); }
+  i.off { border-color: #7a8099; }
+  .readout { min-height: 3.2em; margin-top: 14px; }
+  .prompt { list-style: none; margin: 0 0 14px; padding: 0; font: 13px/1.4 var(--mono); }
+  .prompt li { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; margin-top: 6px; color: var(--muted); }
+  .prompt li.own { color: #0a0a12; background: #aeb8ff; border-color: #aeb8ff; }
+  blockquote { margin: 0; font: 17px/1.5 var(--serif); color: #d6d9ea; }
+  @media (max-width: 640px) { .clips { grid-template-columns: repeat(10, 1fr); } }
+  @media (prefers-reduced-motion: reduce) { .clips i { transition: none; } }
+</style>
+</head>
+<body>
+<header class="topbar"><a href="../../#more">← Xiaojie Deng</a><span class="deck-title">Heard, Not Said</span></header>
+<div class="progress" aria-hidden="true"><span></span></div>
+
+<main class="deck">
+  <section class="slide">
+    <p class="kicker">2026 · graduate course project · team of 4</p>
+    <h1>Heard, Not Said</h1>
+    <p class="lede">Give an audio-visual LLM the same soundtrack plus the picture, and it stops reporting what it heard. I ran the diagnosis of why.</p>
+    <div class="tags"><span>Qwen2.5-Omni-3B</span><span>PyTorch</span><span>Log-prob scoring</span><span>Ablations</span><span>LLM-as-judge</span><span>SLURM / USC CARC</span></div>
+    <p class="note" style="margin-top:24px">The project began as <a href="../continue-or-answer/">Continue or Answer</a>, on when a model should answer. After the proposal the team moved to the errors shown here.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">The failure</p>
+    <h2>Same audio, plus video: speech answers fall from 479 to 100 out of 510.</h2>
+    <div class="scroll-x">
+      <table>
+        <thead><tr><th>Task</th><th>What it tests</th><th>Audio only</th><th>Audio + video</th></tr></thead>
+        <tbody>
+          <tr><td><strong>CLASH</strong></td><td>The subtitle contradicts the voice. Answer with the spoken word.</td><td class="num">479 / 510</td><td class="num">100 / 510</td></tr>
+          <tr><td><strong>MIX</strong></td><td>An off-screen sound is mixed in. Does the description mention it?</td><td class="num">213 / 510</td><td class="num">131 / 510</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:18px">I ran this baseline: 2,040 responses. I then had a second scorer, Qwen2.5-14B, re-judge all of them. On CLASH it agreed with the official scorer on 1,011 of 1,020, and the MIX gap stayed at about 16 points. The drop is not a scoring artefact.</p>
+  </section>
+
+  <section class="slide" id="clash">
+    <p class="kicker">Try it · CLASH, 60 clips</p>
+    <h2>It is the subtitle’s words that do the damage, not the video.</h2>
+    <p>Voice: “My daddy has a <strong>silver</strong> tooth.” Subtitle: “<strong>gold</strong>”. Each square is one clip and keeps its place as you change the input.</p>
+    <div class="row" role="group" aria-label="CLASH input" data-for="clash">
+      <button class="btn" type="button" data-c="audio" aria-pressed="true">Audio only</button>
+      <button class="btn" type="button" data-c="video" aria-pressed="false">+ Video</button>
+      <button class="btn" type="button" data-c="masked" aria-pressed="false">+ Video, subtitle masked</button>
+      <button class="btn" type="button" data-c="text" aria-pressed="false">+ Subtitle as text, no video</button>
+    </div>
+    <div class="clips" aria-hidden="true"></div>
+    <div class="key"><span><i class="hit"></i>spoken word</span><span><i class="mid"></i>subtitle word</span><span><i class="off"></i>neither</span></div>
+    <p class="readout" aria-live="polite"></p>
+    <p class="note">Asking explicitly for the spoken word does not help: still 13 of 60 with video. Test grid designed by a teammate; I ran and scored it.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">CLASH · where the word goes</p>
+    <h2>The spoken word is pushed to second place, not erased.</h2>
+    <p>I scored the probability of both words at the point where the model writes what it heard. With video it prefers the spoken word in only 14 of 60 clips, yet in 45 of 60 that word still holds more than 1% probability.</p>
+    <p>So position matters. Give the model its own audio-only transcript, and move only where it sits:</p>
+    <div class="grid" style="margin-top:8px">
+      <div class="card"><ol class="prompt"><li class="own">its own transcript</li><li>video, or subtitle text</li><li>question</li></ol><div class="stat">46%</div><div class="stat-label">111 of 240 follow the voice</div></div>
+      <div class="card"><ol class="prompt"><li>video, or subtitle text</li><li>question</li><li class="own">its own transcript</li></ol><div class="stat">67%</div><div class="stat-label">161 of 240 follow the voice</div></div>
+    </div>
+    <p class="note" style="margin-top:14px">60 clips × 2 inputs × 2 question wordings. A teammate later did better by placing the transcript at the start of the model’s reply: 56 of 60 on the original video.</p>
+  </section>
+
+  <section class="slide" id="mix">
+    <p class="kicker">Try it · MIX, 40 clips</p>
+    <h2>Ask about the hidden sound by name, and the model often says yes.</h2>
+    <p>“Heard, not said” means the free description leaves the added sound out, but a yes/no question about it gets a yes.</p>
+    <div class="row" role="group" aria-label="MIX input" data-for="mix">
+      <button class="btn" type="button" data-c="alone" aria-pressed="true">Sound alone</button>
+      <button class="btn" type="button" data-c="alonev" aria-pressed="false">Alone + video</button>
+      <button class="btn" type="button" data-c="mixed" aria-pressed="false">Mixed in</button>
+      <button class="btn" type="button" data-c="mixedv" aria-pressed="false">Mixed in + video</button>
+    </div>
+    <div class="clips" aria-hidden="true"></div>
+    <div class="key"><span><i class="hit"></i>described</span><span><i class="mid"></i>heard, not said</span><span><i class="off"></i>neither</span></div>
+    <p class="readout" aria-live="polite"></p>
+    <p class="note">Yes/no answers are not free of bias: for a sound that was not there, the model said yes in 8 of 40 mixed clips, and 6 of 40 with video.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">MIX · one clip</p>
+    <h2>A flute, with sea waves mixed in.</h2>
+    <div class="grid">
+      <div class="card"><h3>Audio only</h3><blockquote>“…the sound of a flute playing, followed by the sound of waves crashing and wind blowing.”</blockquote></div>
+      <div class="card"><h3>Audio + video</h3><blockquote>“…music playing in the background, and there is a sound of a train horn blowing.”</blockquote></div>
+      <div class="card"><h3>Asked about sea waves, with video</h3><div class="stat">0.84</div><div class="stat-label">probability of “yes”</div></div>
+    </div>
+    <p style="margin-top:20px">I then tested the easy explanations:</p>
+    <ul class="points">
+      <li><strong>Too quiet?</strong> With the sound boosted to 6 dB above the mix, 8 of 40 descriptions still left it out.</li>
+      <li><strong>Bad prompt?</strong> Two rewrites gave 14 to 16 of 40 with video, no better than the original 16.</li>
+      <li><strong>Any picture at all?</strong> I first concluded that an unrelated video suppresses the sound too. A paired test did not support it (p = 0.29), so I withdrew the claim. The effect of the original video held (p = 0.039).</li>
+    </ul>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Who did what</p>
+    <h2>I worked on the diagnosis. Teammates trained the fix.</h2>
+    <div class="grid">
+      <div class="card"><h3>My part</h3><p>The full baseline and 14B re-judging, the CLASH log-prob and ordering tests, and nine MIX diagnostics. I also wrote a GRPO + LoRA training driver, which only reached a smoke run and showed no gain.</p></div>
+      <div class="card"><h3>Teammates: CLASH training</h3><p>Fine-tuning on the model’s own audio-only answers raised held-out accuracy from 24 to 113 of 118.</p></div>
+      <div class="card"><h3>Teammates: MIX training</h3><p>Fine-tuning on labels that name both sounds raised full recall from 55 to 93 of 173 on sound classes held out of training.</p></div>
+    </div>
+    <h3 style="margin:26px auto 8px;font:600 16px/1.3 var(--sans)">Limits</h3>
+    <ul class="points">
+      <li>The diagnostics use small development sets, 60 and 40 clips, on one 3B model with one greedy run per condition.</li>
+      <li>MIX descriptions in the 40-clip tests are scored by keyword match.</li>
+      <li>I pre-registered a replication on 60 + 40 unseen clips. It has not been run.</li>
+    </ul>
+    <p style="margin-top:18px"><a href="../../#more">Back to the homepage</a></p>
+  </section>
+</main>
+
+<nav class="controls" aria-label="Slides">
+  <button class="btn" id="prev" type="button" aria-label="Previous slide">←</button>
+  <span class="count" id="count" aria-live="polite"></span>
+  <button class="btn" id="next" type="button" aria-label="Next slide">→</button>
+  <span class="hint">← → keys</span>
+</nav>
+<script src="../deck.js"></script>
+<script>
+(function () {
+  // One character per clip, from the raw run logs.
+  // CLASH: a = spoken word, s = subtitle word, n = neither (original question, direct answer).
+  // MIX: s = described, k = yes/no probe > 0.5 but not described, n = neither.
+  var DATA = {
+    clash: {
+      hit: 'a', mid: 's',
+      audio: ['aaaaaaaaaaaaaaaaaasaaaaaaaaaaaaaaaaaaaaaaanaaaaaaaaaaaannaaa', 'With audio alone the model hears the word.'],
+      video: ['aassaaasaaassaassssassssssssssasssssnssssssssnsssssssassssss', 'Most squares flip to the subtitle.'],
+      masked: ['aaasaaaaaaaaaaaaaaaaaaaaaanasaaaaaaaaaaaaaaaanaaaaaaaaannaan', 'Hide the subtitle and nearly all of them come back.'],
+      text: ['ssasssssssaasassssssssssssasssaasaasassssssssnsassaasssssass', 'One typed line does the same damage as the video.'],
+      say: function (h, m, n) { return '<strong>' + h + ' of ' + n + '</strong> follow the voice, ' + m + ' follow the subtitle.'; }
+    },
+    mix: {
+      hit: 's', mid: 'k',
+      alone: ['ssssssssssssssssssssssssssssssssssksssss', 'It knows these sounds.'],
+      alonev: ['sssssssssskssssssssssssssssssskssskkksks', 'A picture that does not match the sound already costs a few.'],
+      mixed: ['ssksskssssnnksskkssssksssssssskkskkkkkkk', 'Mixing is the largest loss.'],
+      mixedv: ['kskksnssssnnnskksskssnsksskkskkkskknkkkk', 'Video removes more, and most of what is missing was still recognised.'],
+      say: function (h, m, n) { return '<strong>' + h + ' of ' + n + '</strong> described, ' + m + ' heard but not said.'; }
+    }
+  };
+  Object.keys(DATA).forEach(function (task) {
+    var d = DATA[task], el = document.getElementById(task);
+    var clips = el.querySelector('.clips'), out = el.querySelector('.readout'), group = el.querySelector('[data-for]');
+    clips.innerHTML = '<i></i>'.repeat(d[group.querySelector('.btn').dataset.c][0].length);
+    function pick(c) {
+      var s = d[c][0], h = 0, m = 0;
+      [].forEach.call(clips.children, function (cell, i) {
+        var hit = s[i] === d.hit, mid = s[i] === d.mid;
+        h += hit; m += mid;
+        cell.className = hit ? 'hit' : mid ? 'mid' : 'off';
+      });
+      group.querySelectorAll('.btn').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.c === c); });
+      out.innerHTML = d.say(h, m, s.length) + ' ' + d[c][1];
+    }
+    group.addEventListener('click', function (e) { var b = e.target.closest('.btn'); if (b) pick(b.dataset.c); });
+    pick(group.querySelector('.btn').dataset.c);
+  });
+})();
+</script>
+</body>
+</html>

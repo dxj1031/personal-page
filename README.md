@@ -52,7 +52,7 @@ There is no evaluation of decision quality yet.
 Each card in the homepage's *Other work* section opens a short slide deck
 (`projects/<name>/`, arrow keys or swipe) with one interactive piece:
 
-- [Continue or Answer](https://dxj1031.github.io/personal-page/projects/continue-or-answer/): team proposal on teaching audio-visual LLMs to wait for evidence; play the model against the reward. No trained results yet.
+- [Heard, Not Said](https://dxj1031.github.io/personal-page/projects/heard-not-said/): team course project on why an audio-visual LLM stops reporting what it hears once video is added; switch the input and watch each clip flip. My part is the diagnosis. Its proposal-stage deck, [Continue or Answer](https://dxj1031.github.io/personal-page/projects/continue-or-answer/), is still online.
 - [Job-search agent workbench](https://dxj1031.github.io/personal-page/projects/career-workbench/): my customisation of the open-source career-ops; step through the turn runner's fallbacks.
 - [Camera-trap domain shift](https://dxj1031.github.io/personal-page/projects/camera-trap/): team course project; switch the model's input and watch out-of-distribution accuracy.
 - [Burning memories](https://dxj1031.github.io/personal-page/projects/memory-cards/): game design from a team of two; a toy version of the card loop.
