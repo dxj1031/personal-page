@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#06070c">
+<title>Precedent — Xiaojie Deng</title>
+<meta name="description" content="A research agent that confirms the question first, then cites an unchanged source quote for every claim. Demo video, animated slides and evaluation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../deck.css">
+<style>
+  iframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #000; }
+  .slide > .video { aspect-ratio: 16 / 9; max-width: min(1100px, calc((100vh - 300px) * 16 / 9)); min-width: min(100%, 420px); }
+  .talk { height: max(420px, calc(100vh - 290px)); }
+  .arch img { min-width: 860px; }
+</style>
+</head>
+<body>
+<header class="topbar"><a href="../../#more">← Xiaojie Deng</a><span class="deck-title">Precedent</span></header>
+<div class="progress" aria-hidden="true"><span></span></div>
+
+<main class="deck">
+  <section class="slide">
+    <p class="kicker">2026 · solo graduate course project · USC EE 599</p>
+    <h1>Precedent</h1>
+    <p class="lede">A research agent that agrees on the question with you first, then reads the papers and backs every claim with an unchanged source quote.</p>
+    <div class="tags"><span>LangGraph</span><span>MCP</span><span>Python</span><span>SQLite checkpoints</span><span>Local sub-agents</span><span>Agent evaluation</span></div>
+    <p class="note" style="margin-top:24px">Built with help from Codex and Claude Code. I set the task and requirements, approved the test cases and grading rubric, and made the keep-or-undo decisions.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Watch · 4 min, captioned</p>
+    <h2>The demo, start to finish</h2>
+    <iframe class="video" id="video" src="https://www.youtube-nocookie.com/embed/ismomQhe-mE?enablejsapi=1&amp;rel=0" title="Precedent demo video" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <p class="note" style="margin-top:12px">The live demo starts at 1:19, with waits sped up. <a href="https://youtu.be/ismomQhe-mE" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a></p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">How it works</p>
+    <h2>The model picks the next step. The host enforces the rules.</h2>
+    <figure>
+      <div class="scroll-x arch" tabindex="0" role="region" aria-label="Architecture diagram, scrollable"><img src="architecture.svg" alt="Architecture: the user and scope agent agree on a scope, the owner confirms it, the investigation agent reads papers through a read-only MCP server, the host validates the report, and the notebook is written only after approval." width="1000" height="258"></div>
+      <figcaption>Orange: human approval. Dashed green: final configuration only.</figcaption>
+    </figure>
+    <div class="grid" style="margin-top:16px">
+      <div class="card"><h3>Scope before search</h3><p>No paper is read until you confirm the scope. Change it, and it must be confirmed again.</p></div>
+      <div class="card"><h3>Quotes, checked</h3><p>Claims cite quote IDs, and the host checks each one against the original text.</p></div>
+      <div class="card"><h3>Guardrails in code</h3><p>Paper access is read-only, a crashed run resumes from its checkpoint, and nothing is saved without approval.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Explore · animated slides</p>
+    <h2>The full presentation</h2>
+    <iframe class="talk" src="slides.html" title="Precedent animated presentation" loading="lazy" allow="fullscreen"></iframe>
+    <p class="note" style="margin-top:12px">14 animated steps with their own controls. <a href="slides.html" target="_blank" rel="noopener">Open in a new tab ↗</a>, or use Present for full screen.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Result</p>
+    <h2>It finds about twice as many of the papers experts picked.</h2>
+    <div class="grid">
+      <div class="card"><div class="stat">0.36 → 0.71</div><div class="stat-label">share of expert-picked papers cited</div><p style="margin-top:10px">27 real research questions, 40 papers each. 95% CI of the gain: 0.22 to 0.49.</p></div>
+      <div class="card"><div class="stat">19 / 27</div><div class="stat-label">questions improved</div><p style="margin-top:10px">4 got worse and 4 tied. The rule for keeping the change was written before the run.</p></div>
+      <div class="card"><div class="stat">12 / 12</div><div class="stat-label">control runs with no violation</div><p style="margin-top:10px">Tool failure, denied approval, interruption and planted instructions, on held-out cases.</p></div>
+    </div>
+    <p style="margin-top:18px">The first two numbers compare two versions of the agent: the one I had locked for testing, and the final one, which adds a reading budget, two local sub-agents and dense search.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Trade-offs and limits</p>
+    <h2>What the gain cost</h2>
+    <ul class="points">
+      <li><strong>Slower and shallower:</strong> 2.4× the time and 1.25× the tokens, with fewer quotes per paper.</li>
+      <li><strong>Not better everywhere:</strong> on 10 separate held-out cases, the trial pass rate stayed at 37%, against 18.5% for a fixed-workflow baseline.</li>
+      <li><strong>Still fails:</strong> 3 of the 27 final runs did not finish, two on token budget and one on an uncaught sub-agent error.</li>
+      <li><strong>Small evaluation:</strong> one run per question, and the pass-rate judge is the same model as the agent. I checked a sample of its grades by hand.</li>
+    </ul>
+    <p style="margin-top:18px"><a href="../../#more">Back to the homepage</a></p>
+  </section>
+</main>
+
+<nav class="controls" aria-label="Slides">
+  <button class="btn" id="prev" type="button" aria-label="Previous slide">←</button>
+  <span class="count" id="count" aria-live="polite"></span>
+  <button class="btn" id="next" type="button" aria-label="Next slide">→</button>
+  <span class="hint">← → keys</span>
+</nav>
+<script src="../deck.js"></script>
+<script>
+// Pause the video when its slide is hidden, or it keeps talking over the next one.
+(function () {
+  var v = document.getElementById('video');
+  new MutationObserver(function () {
+    if (v.parentNode.hidden) v.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":[]}', 'https://www.youtube-nocookie.com');
+  }).observe(v.parentNode, { attributes: true, attributeFilter: ['hidden'] });
+})();
+</script>
+</body>
+</html>
