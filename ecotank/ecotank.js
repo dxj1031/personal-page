@@ -321,6 +321,10 @@
 
   let world;
   let running = false;
+  // homepage iframe (?embed=1): runs by itself, and only while it is on screen
+  const EMBED = document.documentElement.classList.contains("embed");
+  const STILL = EMBED && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let onScreen = true;
   let selectedId = "";
   // camera state shared with the WebGL renderer (ecotank3d.js) — it owns the actual
   // orbit camera, this is only what the HUD reads back
@@ -338,6 +342,12 @@
     bindUi();
     resetWorld();
     renderAll();
+    if (EMBED) {
+      new IntersectionObserver((entries) => {
+        onScreen = entries[entries.length - 1].isIntersecting;
+      }).observe(ui.canvas);
+      if (!STILL) toggleRun();
+    }
     frameHandle = requestAnimationFrame(loop);
   }
 
@@ -654,6 +664,12 @@
   }
 
   function loop(now) {
+    // off screen: idle. Reduced motion: a few frames to compose the picture, then hold it.
+    if (!onScreen || (STILL && renderHook && world.__frame > 60)) {
+      lastFrame = 0;
+      frameHandle = requestAnimationFrame(loop);
+      return;
+    }
     const delta = Math.min(80, now - (lastFrame || now));
     lastFrame = now;
     if (running) {
@@ -1983,6 +1999,7 @@
 
   /* ---------- foreground atmosphere ---------- */
   function renderAll() {
+    if (EMBED) return; // the dashboards are hidden there
     syncControls();
     renderMetrics();
     updateZoomHud();

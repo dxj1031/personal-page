@@ -1701,3 +1701,32 @@ body.focus-mode #monitorTab.active {
   height: 10px;
   border-radius: 2px;
 }
+
+/* ---------- embed: only the set, filling the homepage iframe ---------- */
+html.embed {
+  color-scheme: dark; /* matches the homepage, or the iframe gets a white backdrop */
+}
+html.embed,
+html.embed body {
+  overflow: hidden;
+  background: transparent;
+}
+html.embed body {
+  visibility: hidden;
+}
+html.embed .tab-page {
+  animation: none;
+}
+html.embed .tank-wrap {
+  visibility: visible;
+  position: fixed;
+  inset: 0;
+  min-height: 0;
+}
+html.embed #tankCanvas {
+  height: 100%;
+  min-height: 0;
+}
+html.embed .tv-play {
+  display: none;
+}
