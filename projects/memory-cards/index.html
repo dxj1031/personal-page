@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="../deck.css">
 <style>
   .portraits { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .portraits img { filter: grayscale(1); transition: filter .4s; background: transparent; }
+  .portraits img { image-rendering: pixelated; filter: grayscale(1); transition: filter .4s; background: transparent; }
   .portraits figure:hover img, .portraits figure:focus-within img { filter: none; }
   @media (max-width: 640px) { .portraits { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .hand { display: flex; flex-wrap: wrap; gap: 8px; min-height: 92px; margin: 14px 0; }
@@ -25,7 +25,7 @@
 </style>
 </head>
 <body>
-<header class="topbar"><a href="../../#memory-cards">← Xiaojie Deng</a><span class="deck-title">Burning memories</span></header>
+<header class="topbar"><a href="../../">← Xiaojie Deng</a><span class="deck-title">Burning memories</span></header>
 <div class="progress" aria-hidden="true"><span></span></div>
 
 <main class="deck">
@@ -53,12 +53,12 @@
     <p class="kicker">People · two timelines</p>
     <h2>The same family, now and before.</h2>
     <div class="portraits">
-      <figure><img src="img/grandmother.jpg" alt="Grey-haired elderly woman in a dark red jacket, sketch style." loading="lazy" width="512" height="512"><figcaption>The patient, now</figcaption></figure>
-      <figure><img src="img/grandfather.jpg" alt="Elderly man with a grey moustache in a dark shirt." loading="lazy" width="512" height="512"><figcaption>The spouse</figcaption></figure>
-      <figure><img src="img/daughter.jpg" alt="Young woman with long dark braided hair and a fur collar." loading="lazy" width="512" height="512"><figcaption>The daughter · second viewpoint</figcaption></figure>
-      <figure><img src="img/dog.jpg" alt="Small white fluffy dog in a round frame." loading="lazy" width="512" height="512"><figcaption>The dog the story circles back to</figcaption></figure>
+      <figure><img src="img/grandmother.png" alt="Pixel portrait of an older woman with a short grey bob." loading="lazy" width="512" height="512"><figcaption>The patient, now</figcaption></figure>
+      <figure><img src="img/grandfather.png" alt="Pixel portrait of an older man with grey hair and a beard." loading="lazy" width="512" height="512"><figcaption>The spouse</figcaption></figure>
+      <figure><img src="img/daughter.png" alt="Pixel portrait of a woman with short pale green hair and glasses." loading="lazy" width="512" height="512"><figcaption>The daughter · second viewpoint</figcaption></figure>
+      <figure><img src="img/dog.png" alt="Pixel sprite of a small white dog, sitting and smiling." loading="lazy" width="512" height="512"><figcaption>The dog the story circles back to</figcaption></figure>
     </div>
-    <p class="note" style="margin-top:12px">AI-assisted concept references from the character board. Hover or focus to restore colour.</p>
+    <p class="note" style="margin-top:12px">Pixel art from the game project. Hover or focus to restore colour.</p>
   </section>
 
   <section class="slide">
@@ -95,7 +95,7 @@
       <li><strong>Theme in the rules, not just the art.</strong> Forgetting is the burn timer; denial is the false montage sequence.</li>
       <li><strong>Scope:</strong> two inexperienced people with spare time only, so we planned chapter by chapter, starting with the one whose boss fight was clearest.</li>
     </ul>
-    <p><a href="../../#memory-cards">Back to the homepage</a></p>
+    <p><a href="../../">Back to the homepage</a></p>
   </section>
 </main>
 
