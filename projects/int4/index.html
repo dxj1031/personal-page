@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#06070c">
-<title>INT4 Quantization — Xiaojie Deng</title>
-<meta name="description" content="Llama 3.2-1B weights packed to 4 bits in PyTorch, then a C++17 library that multiplies 4-bit matrices without rebuilding the weights.">
+<title>Efficient LLM Inference — Xiaojie Deng</title>
+<meta name="description" content="Running Llama 3.2-1B with less: how it writes, 4-bit weights in PyTorch, a C++17 library for packed matrices, and mixture of experts.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
@@ -34,16 +34,26 @@
 
   /* races and bars */
   .bars { display: grid; grid-template-columns: 4.2em 1fr 6em; gap: 12px 14px; align-items: center; font: 14px/1.2 var(--mono); }
+  .bars.wide { grid-template-columns: 5.4em 1fr 4.6em; }
+  .run { animation: run var(--t) linear both; }
+  @keyframes run { from { transform: scaleX(0); } }
+  .load { display: grid; grid-template-columns: 4.6em 1fr; gap: 12px 14px; align-items: center; font: 14px/1.2 var(--mono); }
+  .load > i { display: flex; gap: 2px; height: 34px; transform-origin: 0 50%; animation: grow .9s cubic-bezier(.2, .7, .2, 1) both; }
+  .load b { border-radius: 5px; background: #6f8cff; } .load b:nth-child(2) { background: #e8a35c; } .load b:nth-child(3) { background: #7fd6a4; } .load b:nth-child(4) { background: #c9a0f0; }
+  .says > div { display: grid; grid-template-columns: 6.5em 1fr; gap: 4px 20px; align-items: baseline; padding: 16px 0; border-top: 1px solid var(--line); }
+  .says .cap { margin: 0; } .says .line { margin: 0; max-width: none; font: clamp(16px, 2vw, 24px)/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .says u { visibility: hidden; text-decoration: none; }
+  @media (max-width: 640px) { .says > div { grid-template-columns: 1fr; } }
+  .parts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+  .parts a { padding: 11px 16px; font: 14px/1.2 var(--mono); color: var(--text); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; }
+  .parts a:hover { border-color: var(--accent); }
   .bars + .cap { margin-top: 10px; } .cap + .bars { margin-top: 28px; }
   .bars > i { height: 26px; border-radius: 7px; background: rgba(255, 255, 255, .06); overflow: hidden; }
   .bars > i > b { display: block; height: 100%; width: var(--w, 100%); border-radius: 7px; background: #6b7291; transform-origin: 0 50%; }
   .bars > i.q > b { background: var(--accent); }
   .grow { animation: grow .9s cubic-bezier(.2, .7, .2, 1) both; }
   @keyframes grow { from { transform: scaleX(0); } }
-  .r144 { animation: r144 5s linear infinite; } .r341 { animation: r341 5s linear infinite; }
   .r100 { animation: r100 5s linear infinite; } .r350 { animation: r350 5s linear infinite; }
-  @keyframes r144 { 0% { transform: scaleX(0); } 28.8%, 100% { transform: scaleX(1); } }
-  @keyframes r341 { 0% { transform: scaleX(0); } 68.2%, 100% { transform: scaleX(1); } }
   @keyframes r100 { 0% { transform: scaleX(0); } 20%, 100% { transform: scaleX(1); } }
   @keyframes r350 { 0% { transform: scaleX(0); } 70%, 100% { transform: scaleX(1); } }
 
@@ -84,25 +94,44 @@
     .cells i { opacity: 0; }
     .cells i:nth-child(16n+1), .cells i:nth-child(16n+2), .cells i:nth-child(16n+3), .cells i:nth-child(16n+4) { opacity: 1; transform: translate(calc(var(--r) * 4 * (100% + var(--g))), calc(var(--r) * -1 * (100% + var(--g)))); }
     .drop { transform: translate(var(--s), 120px); } .shrink b { transform: scale(.628); }
-    .r144 { transform: scaleX(.42); } .r100 { transform: scaleX(.286); }
+    .r100 { transform: scaleX(.286); }
     #pause { display: none; }
   }
 </style>
 </head>
 <body>
-<header class="topbar"><a href="../../#int4">← Xiaojie Deng</a><span class="deck-title">INT4 quantization</span></header>
+<header class="topbar"><a href="../../#int4">← Xiaojie Deng</a><span class="deck-title">Efficient LLM inference</span></header>
 <div class="progress" aria-hidden="true"><span></span></div>
 
 <main class="deck">
   <section class="slide">
     <p class="kicker">2026 · PyTorch and C++17</p>
-    <h1>Four weights in two bytes.</h1>
+    <h1>Can Llama run with less?</h1>
     <div><div class="cells" role="img" aria-label="Animation: four weights that fill 64 bits shrink to fill 16 bits."><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
-    <p class="cap">One square is one bit. One color is one weight.</p>
+    <p class="cap">Four weights in two bytes: one square is one bit, one color is one weight.</p>
+    <nav class="parts" aria-label="Parts"><a href="#2">1 How Llama works</a><a href="#5">2 INT4 in PyTorch</a><a href="#8">3 INT4 in C++</a><a href="#14">4 Experts</a></nav>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 1 · Llama 3.2-1B in PyTorch</p>
+    <p class="kicker">Part 1 · inside the model, from the provided code</p>
+    <h2>What happens to a word.</h2>
+    <div class="walk" id="layer"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 1 · how Llama writes, from the provided code</p>
+    <h2>One token at a time, with a memory.</h2>
+    <div class="walk" id="gen"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 1 · how a model learns, background</p>
+    <h2>First guess words. Then follow instructions.</h2>
+    <div class="walk" id="learn"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · INT4 weights in PyTorch</p>
     <h2>Each weight moves to the nearest of 16 steps.</h2>
     <div class="two">
       <svg id="steps" viewBox="0 0 480 160" role="img" aria-label="Animation: weights drop onto a line with 16 steps and each one lands on the closest step."></svg>
@@ -114,35 +143,24 @@
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 1 · one call of the PyTorch layer</p>
+    <p class="kicker">Part 2 · one call of the PyTorch layer</p>
     <h2>Every call rebuilds the full matrix.</h2>
     <div class="walk" id="call"></div>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 1 · measured</p>
+    <p class="kicker">Part 2 · measured</p>
     <h2>So it ran slower and needed more memory.</h2>
-    <div class="two">
-      <div>
-        <div class="bars" role="img" aria-label="Runtime: FP16 1.44 seconds, INT4 3.41 seconds.">
-          <span>FP16</span><i><b class="r144"></b></i><span>1.44 s</span>
-          <span>INT4</span><i class="q"><b class="r341"></b></i><span>3.41 s</span>
-        </div>
-        <p class="cap">Runtime, played at real speed</p>
-      </div>
-      <div>
-        <div class="bars" role="img" aria-label="Peak memory: FP16 3,072 MB, INT4 4,541 MB.">
-          <span>FP16</span><i><b class="grow" style="--w:67.6%"></b></i><span>3,072 MB</span>
-          <span>INT4</span><i class="q"><b class="grow"></b></i><span>4,541 MB</span>
-        </div>
-        <p class="cap">Peak memory</p>
-      </div>
+    <div class="row" role="group" aria-label="Batch size" id="batch"><span class="cap" style="margin:0">Batch size</span><button class="btn" type="button">1</button><button class="btn" type="button">8</button><button class="btn" type="button">16</button></div>
+    <div class="two" style="margin-top:24px">
+      <div><div class="bars" id="time"></div><p class="cap">Runtime, played at real speed</p></div>
+      <div><div class="bars" id="mem"></div><p class="cap">Peak memory</p></div>
     </div>
-    <p class="note" style="margin-top:22px">Batch size 1, 256 input tokens, 32 output tokens.</p>
+    <p class="note" style="margin-top:22px">256 input tokens, 32 output tokens. The text stayed readable: “I believe the meaning of life is” → “to be happy and to make someone else happy.”</p>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 2 · a separate C++17 project, team of three</p>
+    <p class="kicker">Part 3 · a separate C++17 project, team of three</p>
     <h2>From four floats to two bytes.</h2>
     <div class="walk" id="quant"></div>
   </section>
@@ -162,26 +180,26 @@
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 2 · scalar kernel</p>
+    <p class="kicker">Part 3 · scalar kernel</p>
     <h2>Multiply straight from the packed bytes.</h2>
     <div class="walk" id="mul"></div>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 2 · blocked kernel</p>
+    <p class="kicker">Part 3 · blocked kernel</p>
     <h2>Decode a tile once, then reuse it.</h2>
     <div class="walk" id="tile"></div>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 2 · Hadamard rotation</p>
+    <p class="kicker">Part 3 · Hadamard rotation</p>
     <h2>Spread one loud value before rounding.</h2>
     <div class="walk" id="rot"></div>
     <p class="note">Error measured on 1024 × 1024 weights, 8 input rows, 1% of the inputs 10× larger. Without outliers, rotation makes no difference.</p>
   </section>
 
   <section class="slide">
-    <p class="kicker">Part 2 · measured</p>
+    <p class="kicker">Part 3 · measured</p>
     <h2>Much smaller. Still slower.</h2>
     <div class="two">
       <div>
@@ -208,11 +226,68 @@
   </section>
 
   <section class="slide">
+    <p class="kicker">Part 4 · mixture of experts</p>
+    <h2>Four experts, and only two run.</h2>
+    <div class="walk" id="moe"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 4 · two ways to get experts</p>
+    <h2>Cut the network up, or add to it.</h2>
+    <div class="walk" id="split"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 4 · same prompt, three models</p>
+    <h2>“Compose a short poem about the beauty of mathematics.”</h2>
+    <div class="says" id="says"><div><p class="cap">Original</p><p class="line"><span class="sr">In your poem, use as many mathematical symbols as you can...</span><span aria-hidden="true" data-t="In your poem, use as many mathematical symbols as you can...">In your poem, use as many mathematical symbols as you can...</span></p></div><div><p class="cap">Cut up</p><p class="line"><span class="sr">and,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,</span><span aria-hidden="true" data-t="and,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,">and,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,</span></p></div><div><p class="cap">Adapters</p><p class="line"><span class="sr">You may use any style of writing. The poem should be about 100 words long...</span><span aria-hidden="true" data-t="You may use any style of writing. The poem should be about 100 words long...">You may use any style of writing. The poem should be about 100 words long...</span></p></div></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 4 · measured</p>
+    <h2>Cutting broke it. Adapters kept it intact.</h2>
+    <div class="two">
+      <div>
+        <div class="bars wide" role="img" aria-label="Perplexity: original 9.66, cut up 3,337, adapters 9.59."><span>Original</span><i><b class="grow" style="--w:0.29%"></b></i><span>9.66</span><span>Cut up</span><i class=q><b class="grow" style="--w:100.0%"></b></i><span>3,337</span><span>Adapters</span><i class=q><b class="grow" style="--w:0.29%"></b></i><span>9.59</span></div>
+        <p class="cap">Perplexity on unseen text, lower is better</p>
+        <div class="bars wide" role="img" aria-label="Next-token accuracy: original 51.4%, cut up 4.0%, adapters 51.5%."><span>Original</span><i><b class="grow" style="--w:51.37%"></b></i><span>51.4%</span><span>Cut up</span><i class=q><b class="grow" style="--w:3.97%"></b></i><span>4.0%</span><span>Adapters</span><i class=q><b class="grow" style="--w:51.48%"></b></i><span>51.5%</span></div>
+        <p class="cap">Next token guessed right</p>
+      </div>
+      <div>
+        <div class="bars wide" role="img" aria-label="Runtime: original 0.74 seconds, cut up 3.09 seconds, adapters 3.49 seconds."><span>Original</span><i><b class="run" style="--w:21.2%;--t:0.74s"></b></i><span>0.74 s</span><span>Cut up</span><i class=q><b class="run" style="--w:88.54%;--t:3.09s"></b></i><span>3.09 s</span><span>Adapters</span><i class=q><b class="run" style="--w:100.0%;--t:3.49s"></b></i><span>3.49 s</span></div>
+        <p class="cap">Runtime at real speed. My code loops over tokens one by one, so running fewer experts saved no time.</p>
+      </div>
+    </div>
+    <p class="note" style="margin-top:22px">Trained on 200 Alpaca samples for 2 epochs, tested on 100 others (5,711 tokens). Loss: 10.45 → 8.24 cut up, 2.377 → 2.372 with adapters. These runs are separate from the INT4 ones. Peak memory hardly changed (3,074 to 3,082 MB).</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 4 · who gets the tokens</p>
+    <h2>The router plays favorites.</h2>
+    <div class="two"><div><p class="cap" style="margin:0 0 12px">Cut up</p><div class="load"><span>Layer 0</span><i role="img" aria-label="Layer 0: 13%, 19%, 20%, 49%"><b style="width:12.87%"></b><b style="width:18.81%"></b><b style="width:19.80%"></b><b style="width:48.51%"></b></i><span>Layer 1</span><i role="img" aria-label="Layer 1: 50%, 33%, 8%, 9%"><b style="width:50.00%"></b><b style="width:33.00%"></b><b style="width:8.00%"></b><b style="width:9.00%"></b></i><span>Layer 2</span><i role="img" aria-label="Layer 2: 19%, 49%, 20%, 12%"><b style="width:19.00%"></b><b style="width:49.00%"></b><b style="width:20.00%"></b><b style="width:12.00%"></b></i><span>Layer 3</span><i role="img" aria-label="Layer 3: 26%, 50%, 17%, 7%"><b style="width:26.00%"></b><b style="width:50.00%"></b><b style="width:17.00%"></b><b style="width:7.00%"></b></i></div></div><div><p class="cap" style="margin:0 0 12px">Adapters</p><div class="load"><span>Layer 0</span><i role="img" aria-label="Layer 0: 25%, 21%, 34%, 21%"><b style="width:24.75%"></b><b style="width:20.79%"></b><b style="width:33.66%"></b><b style="width:20.79%"></b></i><span>Layer 1</span><i role="img" aria-label="Layer 1: 30%, 11%, 21%, 38%"><b style="width:30.00%"></b><b style="width:11.00%"></b><b style="width:21.00%"></b><b style="width:38.00%"></b></i><span>Layer 2</span><i role="img" aria-label="Layer 2: 17%, 33%, 20%, 30%"><b style="width:17.00%"></b><b style="width:33.00%"></b><b style="width:20.00%"></b><b style="width:30.00%"></b></i><span>Layer 3</span><i role="img" aria-label="Layer 3: 31%, 28%, 31%, 10%"><b style="width:31.00%"></b><b style="width:28.00%"></b><b style="width:31.00%"></b><b style="width:10.00%"></b></i></div></div></div>
+    <p class="cap">Each color is one expert. An even split would give each of them 25%.</p>
+    <p class="note">First four layers, after training. Nothing in the training pushed the router towards an even split.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Next steps from the report</p>
+    <h2>Studied, not built.</h2>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))">
+      <div class="card"><h3>Fused kernel</h3><p>Unpack small tiles inside the multiplication, so the full matrix never appears.</p></div>
+      <div class="card"><h3>Grouped experts</h3><p>Run all tokens of one expert together, not one by one.</p></div>
+      <div class="card"><h3>GPTQ</h3><p>Use sample inputs to choose the rounding that changes the output least.</p></div>
+      <div class="card"><h3>AWQ</h3><p>Scale the important channels before rounding.</p></div>
+      <div class="card"><h3>K-quants</h3><p>Give more bits to the blocks that matter most.</p></div>
+      <div class="card"><h3>Smaller cache</h3><p>Store keys and values in fewer bits. This helps with long texts.</p></div>
+    </div>
+  </section>
+
+  <section class="slide">
     <p class="kicker">What is inside</p>
     <h2>All the pieces.</h2>
     <div>
       <p class="group" style="margin-top:0">PyTorch · solo, inside a provided Llama codebase</p>
-      <ul class="blocks"><li>Quantizer</li><li>Packing</li><li>INT4 layer</li></ul>
+      <ul class="blocks"><li>Quantizer</li><li>Packing</li><li>INT4 layer</li><li>Expert router</li><li>Cut-up experts</li><li>LoRA experts</li><li>Load statistics</li></ul>
       <p class="group">C++17 · team of three</p>
       <ul class="blocks"><li>Matrix type</li><li>4-bit storage</li><li>Quantizer</li><li>Scalar kernel</li><li>Blocked kernel</li><li>Hadamard rotation</li><li>Command-line tool</li><li>Benchmark</li></ul>
       <p class="note" style="margin-top:22px">AI coding tools helped with the PyTorch code, and Codex with parts of the C++ code. The library was tested on generated matrices. It does not run Llama.</p>
@@ -420,6 +495,130 @@
     console.assert(Math.abs(dot(u, v0) - dot(r, v5)) < 1e-9, 'rotation changed the product');
   })();
   console.assert(QX.c.join() === '7,-4,1,-3' && QW.c.join() === '3,-2,7,5' && bytes.join() === '199,209', 'worked example changed');
+
+  // Steps inside one Llama layer. Token values are examples; the rotation uses Llama's first pair, which turns 1 radian per position.
+  (function () {
+    var w = ['The', 'sea', 'is'], v = [2, -4, 4, 0], rms = Math.sqrt(sum(v.map(function (a) { return a * a; })) / 4);
+    console.assert(rms === 3, 'rms');
+    var col = function (i) { return 40 + i * 195; };
+    var tok = function (c) { return w.map(function (t, i) { return ['t' + i, col(i), 10, 180, 46, t, c || 'x']; }); };
+    var vec = function (a, c) { return a.map(function (n, i) { return ['n' + i, 40 + i * 145, 110, 135, 54, n, c, 't1']; }); };
+    var pair = function (f) { return [].concat.apply([], w.map(function (t, i) { return [['c' + i, col(i), 110, 86, 54, minus(f(i)[0].toFixed(2)), 'w', 't' + i], ['s' + i, col(i) + 94, 110, 86, 54, minus(f(i)[1].toFixed(2)), 'w', 't' + i]]; })); };
+    var share = [.1, .6, .3];
+    walk('layer', [
+      { name: 'Split', op: 'text → tokens', say: 'Text is cut into tokens. A token can be a word, part of a word or one character.', boxes: [['all', 40, 10, 570, 46, 'The sea is', 'x']].concat(w.map(function (t, i) { return ['t' + i, col(i), 110, 180, 54, t, 'x', 'all']; })) },
+      { name: 'Embed', op: '1 token = 2,048 numbers', say: 'Each token becomes a list of numbers. Four example numbers are shown for “sea”.', boxes: tok('dim').map(function (b, i) { if (i === 1) b[6] = 'x'; return b; }).concat(vec(v.map(minus), 'w')) },
+      { name: 'Normalize', op: '√((4 + 16 + 16 + 0) ÷ 4) = 3, then divide by 3', say: 'RMSNorm divides by the typical size, so no layer gets numbers that are too large. It does not subtract the mean.', boxes: tok('dim').map(function (b, i) { if (i === 1) b[6] = 'x'; return b; }).concat(vec(v.map(function (a) { return minus((a / rms).toFixed(2)); }), 'out')) },
+      { name: 'No order', op: 'same pair, any position', say: 'Attention alone cannot tell which word came first.', boxes: tok().concat(pair(function () { return [1, 0]; })) },
+      { name: 'Rotate', op: 'position 0, 1, 2 → turn by 0, 1, 2 radians', say: 'RoPE turns pairs of numbers in the queries and keys by an angle that grows with the position.', boxes: tok().concat(pair(function (i) { return [Math.cos(i), Math.sin(i)]; })) },
+      { name: 'Attend', op: 'shares add up to 100%', say: 'Now “is” collects information from the words up to itself. All positions are computed in parallel, unlike in an RNN.', boxes: tok().concat(share.map(function (a, i) { return ['a' + i, col(i), 202 - a * 230, 180, a * 230, Math.round(a * 100) + '%', i === 0 ? 'dim' : 'w', 't' + i]; }), [['o', 430, 225, 180, 50, 'new “is”', 'out', 'a1']]) },
+      { name: 'Feed', op: '2,048 → 8,192 → 2,048', say: 'A feed-forward network then works on each token alone. Llama repeats this for 16 layers. Part 4 replaces this network.', boxes: [['i', 245, 10, 140, 54, '2,048', 'out'], ['h', 40, 120, 570, 64, '8,192', 'w', 'i'], ['o', 245, 240, 140, 54, '2,048', 'out', 'h']] }
+    ]);
+  })();
+
+  // Training background. The Apple / Banana / Cherry example is from the report: loss = -log(p of the correct word).
+  (function () {
+    var P = [['Apple', .1], ['Banana', .7], ['Cherry', .2]], L = function (p) { return (-Math.log(p)).toFixed(2); };
+    console.assert(L(.2) === '1.61' && L(.7) === '0.36', 'loss');
+    var guess = function (hit) { return [].concat.apply([], P.map(function (e, i) { return [['n' + i, 10, 40 + i * 64, 120, 50, e[0], 'none'], ['p' + i, 140, 40 + i * 64, 60 + e[1] * 400, 50, e[1] * 100 + '%', hit === undefined ? 'w' : i === hit ? 'out' : 'dim']]; })); };
+    var ask = ['Tell', 'me', 'the', 'weather', 'today', '.'];
+    var row = function (c) { return ask.map(function (t, i) { return ['q' + i, 20 + i * 86, 60, 80, 50, t, c]; }); };
+    walk('learn', [
+      { name: 'Guess', op: 'next word?', say: 'In pretraining, the model reads plain text and guesses every next word. The text itself holds the answers.', boxes: guess() },
+      { name: 'Right', op: 'the word was Banana: −ln(0.7) = ' + L(.7), say: 'A likely answer gives a small loss.', boxes: guess(1) },
+      { name: 'Wrong', op: 'the word was Cherry: −ln(0.2) = ' + L(.2), say: 'An unlikely answer gives a larger loss. Training changes the weights to lower it.', boxes: guess(2) },
+      { name: 'Instruct', op: 'loss on “Sunny” only', say: 'Then it learns from question and answer pairs. Only the answer counts, because the question is given.', boxes: row('dim').concat([['ans', 536, 60, 84, 50, 'Sunny', 'out']]) },
+      { name: 'Prefer', op: 'people pick → reward model → training', say: 'In RLHF, people compare answers. A reward model learns their taste and guides the training.', boxes: [['a1', 40, 50, 270, 60, 'answer A', 'out'], ['a2', 330, 50, 270, 60, 'answer B', 'dim'], ['rm', 185, 180, 270, 60, 'reward model', 'w', 'a1']] },
+      { name: 'Prompt', op: 'weights stay the same', say: 'After training, the prompt still steers the model: a role, a few examples, or a request to think step by step.', boxes: [['m1', 20, 20, 190, 60, 'role', 'x'], ['m2', 220, 20, 190, 60, 'examples', 'x'], ['m3', 420, 20, 190, 60, 'step by step', 'x'], ['rm', 185, 140, 270, 60, 'frozen model', 'dim'], ['an', 185, 250, 270, 60, 'answer', 'out', 'rm']] }
+    ]);
+  })();
+
+  // How generate() works with its cache. The words and percentages are an example; the head counts and sizes are the real configuration.
+  (function () {
+    var words = ['The', 'sea', 'is', 'blue'], p = [['blue', .65], ['deep', .30], ['loud', .05]];
+    var lab = function (k, y, t) { return ['l' + k, 10, y, 120, 40, t, 'none']; };
+    var toks = function (n, hot) { return words.slice(0, n).map(function (w, i) { return ['t' + i, 140 + i * 100, 10, 92, 40, w, i === hot ? 'hot' : hot === undefined ? 'x' : 'dim']; }).concat([lab('t', 10, 'tokens')]); };
+    var kv = function (n, hot) { return [].concat.apply([], words.slice(0, n).map(function (w, i) { var c = i === hot ? 'hot' : 'w'; return [['k' + i, 140 + i * 100, 64, 92, 40, 'k' + (i + 1), c, 't' + i], ['v' + i, 140 + i * 100, 110, 92, 40, 'v' + (i + 1), c, 't' + i]]; })).concat([lab('k', 64, 'keys'), lab('v', 110, 'values')]); };
+    var pr = function (cut) { return [].concat.apply([], p.map(function (e, i) { return [['n' + i, 10, 186 + i * 46, 120, 40, e[0], 'none'], ['p' + i, 140, 186 + i * 46, e[1] * 480, 40, i < 2 ? Math.round(e[1] * 100) + '%' : '', cut && i === 2 ? 'dim' : 'out']]; })); };
+    var q = [], g = [];
+    for (var i = 0; i < 32; i++) q.push(['q' + i, 40 + i * 18, 50, 14, 54, '', 'x']);
+    for (i = 0; i < 8; i++) g.push(['g' + i, 40 + i * 72, 160, 68, 54, 'k v', 'w']);
+    var mb = function (heads) { return 16 * 2 * 8192 * heads * 64 * 2 / 1048576; };
+    walk('gen', [
+      { name: 'Read', op: '3 tokens in', say: 'The model reads the whole prompt in one pass. These words are only an example.', boxes: toks(3) },
+      { name: 'Remember', op: 'token → key + value', say: 'Attention computes a key and a value for each token and keeps both in a cache.', boxes: toks(3).concat(kv(3)) },
+      { name: 'Score', op: 'blue 65%   deep 30%   loud 5%', say: 'The result is a probability for every possible next token. Three are shown.', boxes: toks(3).concat(kv(3), pr()) },
+      { name: 'Choose', op: 'keep the top 90%', say: 'Unlikely tokens are cut. One of the rest is drawn at random.', boxes: toks(3).concat(kv(3), pr(true)) },
+      { name: 'Repeat', op: '1 token in', say: 'Now only the new token goes in. Older keys and values are read from the cache, not computed again.', boxes: toks(4, 3).concat(kv(4, 3)) },
+      { name: 'Share', op: '32 query heads, 8 key-value heads', say: 'Llama lets four query heads share one key-value head, so the cache is four times smaller.', boxes: q.concat(g) },
+      { name: 'Size', op: '16 layers × 2 × 8,192 tokens × 8 heads × 64 × 2 bytes = ' + mb(8) + ' MB', say: 'That is the cache for one text of 8,192 tokens in 16 bits. Without sharing it would take ' + mb(32).toLocaleString('en-US') + ' MB.',
+        boxes: [['a', 20, 60, 610, 60, 'not shared: ' + mb(32).toLocaleString('en-US') + ' MB', 'dim'], ['b', 20, 150, 152.5, 60, mb(8) + ' MB', 'w']] }
+    ]);
+    console.assert(mb(8) === 256, 'cache size');
+  })();
+
+  // Same routing as MoEFeedForward.forward(): softmax, top 2, weights rescaled to 1. Scores and outputs are example values.
+  (function () {
+    var z = [1.2, 0.3, 2.0, -0.5], e = z.map(Math.exp), P = e.map(function (v) { return v / sum(e); }), out = [-0.20, 0, 0.40, 0];
+    var top = [2, 0], R = P.map(function (v, i) { return top.indexOf(i) < 0 ? 0 : v / (P[2] + P[0]); }), y = R[2] * out[2] + R[0] * out[0];
+    var pc = function (v) { return Math.round(v * 100) + '%'; };
+    var on = function (i) { return top.indexOf(i) >= 0; };
+    var t = ['t', 10, 6, 180, 44, 'token', 'x'];
+    var ex = function (sel) { return z.map(function (v, i) { return ['e' + i, 10, 66 + i * 54, 120, 44, 'expert ' + (i + 1), sel && !on(i) ? 'dim' : 'w']; }); };
+    var bar = function (v, sel) { return v.map(function (a, i) { return ['p' + i, 140, 66 + i * 54, sel && !on(i) ? 0 : a * 430, 44, sel && !on(i) ? '' : pc(a), 'dim', 'e' + i]; }); };
+    var outs = top.map(function (i) { return ['o' + i, 440, 66 + i * 54, 190, 44, num(out[i]), 'x', 'p' + i]; });
+    walk('moe', [
+      { name: 'Token', op: '1 token = 2,048 numbers', say: 'One token reaches the feed-forward part of a layer. Four smaller networks, the experts, wait there.', boxes: [t].concat(ex()) },
+      { name: 'Score', op: 'router: 2,048 numbers → 4 scores', say: 'A small matrix, the router, gives every expert a score.', boxes: [t].concat(ex(), z.map(function (v, i) { return ['p' + i, 140, 66 + i * 54, 100, 44, minus(v.toFixed(1)), 'dim', 't']; })) },
+      { name: 'Softmax', op: P.map(pc).join(' + ') + ' = 100%', say: 'Softmax turns the scores into shares that add up to 1.', boxes: [t].concat(ex(), bar(P)) },
+      { name: 'Top 2', op: pc(P[2]) + ' and ' + pc(P[0]) + ' → ' + pc(R[2]) + ' and ' + pc(R[0]), say: 'Keep the two best and rescale them to 100%.', boxes: [t].concat(ex(true), bar(R, true)) },
+      { name: 'Run', op: 'expert 3 → ' + num(out[2]) + '   expert 1 → ' + num(out[0]), say: 'Only these two experts run. One of their 2,048 output numbers is shown.', boxes: [t].concat(ex(true), bar(R, true), outs) },
+      { name: 'Combine', op: R[2].toFixed(2) + ' × 0.40 − ' + R[0].toFixed(2) + ' × 0.20 = ' + y.toFixed(2), say: 'Add both outputs, weighted by their shares.', boxes: [t].concat(ex(true), bar(R, true), outs, [['y', 440, 282, 190, 44, y.toFixed(2), 'out']]) }
+    ]);
+  })();
+
+  // convert_to_moe() with init_mode "slice" and "lora".
+  (function () {
+    var four = function (f) { return [0, 1, 2, 3].map(f); };
+    var full = function (t) { return ['d', 20, 40, 610, 70, t, 'w']; };
+    var cut = function (sel) { return four(function (i) { return ['s' + i, 20 + i * 154, 40, 148, 70, '2,048', sel && i !== 0 && i !== 2 ? 'dim' : 'w', 'd']; }); };
+    var ad = function (t, c) { return four(function (i) { return ['a' + i, 64 + i * 154, 170, 60, 60, t, c && (i === 0 || i === 2) ? 'out' : 'x']; }); };
+    walk('split', [
+      { name: 'Original', op: '8,192 hidden units', say: 'This is the trained feed-forward network in one layer.', boxes: [full('8,192')] },
+      { name: 'Cut', op: '8,192 ÷ 4 = 2,048 per expert', say: 'First way: cut it into four pieces and call each piece an expert.', boxes: cut() },
+      { name: 'Run two', op: '2 of 4 pieces run', say: 'Every token now gets only half of a network that was trained to work as a whole.', boxes: cut(true) },
+      { name: 'Add', op: '2,048 → 8 → 2,048', say: 'Second way: keep the whole network frozen and add four tiny LoRA adapters as the experts.', boxes: [full('frozen')].concat(ad('')) },
+      { name: 'Start at 0', op: 'original + 0 = original', say: 'Half of each adapter starts at zero. Before training, the model behaves exactly as before.', boxes: [full('frozen')].concat(ad('0')) },
+      { name: 'Train', op: '2,228,224 of 1,500,710,912 parameters = ' + (2228224 / 1500710912 * 100).toFixed(2) + '%', say: 'Only the adapters and routers learn. Two adapters run for each token.', boxes: [full('frozen')].concat(ad('+', true)) }
+    ]);
+  })();
+
+  // INT4 benchmark table: seconds and MB for batch sizes 1, 8 and 16.
+  (function () {
+    var T = [[1.44, 3.41], [1.84, 4.74], [2.75, 5.67]], M = [[3072, 4541], [4495, 5509], [6134, 6622]], b = $('batch').querySelectorAll('button');
+    function fill(id, v, max, txt, cls) {
+      $(id).setAttribute('role', 'img'); $(id).setAttribute('aria-label', 'FP16 ' + txt(v[0]) + ', INT4 ' + txt(v[1]));
+      $(id).innerHTML = v.map(function (a, i) { return '<span>' + ['FP16', 'INT4'][i] + '</span><i' + (i ? ' class="q"' : '') + '><b class="' + cls + '" style="--w:' + a / max * 100 + '%;--t:' + a + 's"></b></i><span>' + txt(a) + '</span>'; }).join('');
+    }
+    function show(k) {
+      fill('time', T[k], 5.67, function (a) { return a.toFixed(2) + ' s'; }, 'run');
+      fill('mem', M[k], 6622, function (a) { return a.toLocaleString('en-US') + ' MB'; }, 'grow');
+      [].forEach.call(b, function (e, i) { e.setAttribute('aria-pressed', i === k); });
+    }
+    [].forEach.call(b, function (e, i) { e.addEventListener('click', function () { show(i); }); });
+    show(0);
+  })();
+
+  // Type the three answers.
+  (function () {
+    var L = [].slice.call($('says').querySelectorAll('[data-t]')), n = 0;
+    function type(k) { L.forEach(function (e) { var t = e.dataset.t; e.textContent = t.slice(0, k); var u = document.createElement('u'); u.textContent = t.slice(k); e.appendChild(u); }); }
+    setInterval(function () {
+      if (still.matches || n > 90) { if (!$('says').offsetParent) n = 0; return; }
+      if (!$('says').offsetParent) { n = 0; return; }
+      if (!document.body.classList.contains('paused')) type(++n);
+    }, 45);
+  })();
 
   $('pause').addEventListener('click', function () {
     var on = document.body.classList.toggle('paused');
