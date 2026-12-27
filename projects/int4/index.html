@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#06070c">
+<title>INT4 Quantization — Xiaojie Deng</title>
+<meta name="description" content="Llama 3.2-1B weights packed to 4 bits in PyTorch, then a C++17 library that multiplies 4-bit matrices without rebuilding the weights.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../deck.css">
+<style>
+  .slide > .kicker, .slide > .cap, .slide > .note { max-width: 1100px; margin-left: auto; margin-right: auto; }
+  .cap { font: 14px/1.5 var(--mono); color: var(--muted); margin: 18px 0 0; }
+  .two { display: grid; gap: 28px 56px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: center; }
+  .slide svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .slide svg text { font: 16px var(--mono); fill: var(--muted); }
+
+  /* 64 bits to 16 bits */
+  .cells { --g: clamp(3px, .6vw, 8px); display: grid; grid-template-columns: repeat(16, 1fr); gap: var(--g); }
+  .cells i { --r: 0; display: block; aspect-ratio: 1; border-radius: 4px; background: #6f8cff; animation: pkOut 6s ease-in-out infinite; }
+  .cells i:nth-child(n+17) { --r: 1; background: #e8a35c; } .cells i:nth-child(n+33) { --r: 2; background: #7fd6a4; } .cells i:nth-child(n+49) { --r: 3; background: #c9a0f0; }
+  .cells i:nth-child(16n+1), .cells i:nth-child(16n+2), .cells i:nth-child(16n+3), .cells i:nth-child(16n+4) { animation-name: pkFly; }
+  @keyframes pkOut { 0%, 18% { opacity: 1; transform: none; } 34%, 88% { opacity: 0; transform: scale(.2); } 100% { opacity: 1; transform: none; } }
+  @keyframes pkFly { 0%, 30% { transform: none; } 52%, 88% { transform: translate(calc(var(--r) * 4 * (100% + var(--g))), calc(var(--r) * -1 * (100% + var(--g)))); } 100% { transform: none; } }
+
+  /* weights dropping onto the 16 steps */
+  .drop { animation: drop 6s ease-in-out infinite; }
+  @keyframes drop { 0%, 12% { transform: translate(var(--x), 24px); } 40% { transform: translate(var(--x), 84px); } 55%, 92% { transform: translate(var(--s), 120px); } 100% { transform: translate(var(--x), 24px); } }
+  .shrink { position: relative; width: min(300px, 80%); aspect-ratio: 1; border: 1px dashed rgba(255, 255, 255, .35); border-radius: 10px; }
+  .shrink b { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; border-radius: 10px; background: var(--accent); transform-origin: 0 100%; animation: shrink 6s ease-in-out infinite; }
+  @keyframes shrink { 0%, 25% { transform: scale(1); } 50%, 92% { transform: scale(.628); } 100% { transform: scale(1); } }
+
+  /* races and bars */
+  .bars { display: grid; grid-template-columns: 4.2em 1fr 6em; gap: 12px 14px; align-items: center; font: 14px/1.2 var(--mono); }
+  .bars + .cap { margin-top: 10px; } .cap + .bars { margin-top: 28px; }
+  .bars > i { height: 26px; border-radius: 7px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+  .bars > i > b { display: block; height: 100%; width: var(--w, 100%); border-radius: 7px; background: #6b7291; transform-origin: 0 50%; }
+  .bars > i.q > b { background: var(--accent); }
+  .grow { animation: grow .9s cubic-bezier(.2, .7, .2, 1) both; }
+  @keyframes grow { from { transform: scaleX(0); } }
+  .r144 { animation: r144 5s linear infinite; } .r341 { animation: r341 5s linear infinite; }
+  .r100 { animation: r100 5s linear infinite; } .r350 { animation: r350 5s linear infinite; }
+  @keyframes r144 { 0% { transform: scaleX(0); } 28.8%, 100% { transform: scaleX(1); } }
+  @keyframes r341 { 0% { transform: scaleX(0); } 68.2%, 100% { transform: scaleX(1); } }
+  @keyframes r100 { 0% { transform: scaleX(0); } 20%, 100% { transform: scaleX(1); } }
+  @keyframes r350 { 0% { transform: scaleX(0); } 70%, 100% { transform: scaleX(1); } }
+
+  /* step-by-step walks */
+  .walk { max-width: 1100px; }
+  .rail { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
+  .rail button { min-height: 36px; padding: 0 13px; font: 13px/1 var(--mono); color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+  .rail button:hover { color: var(--text); border-color: rgba(255, 255, 255, .4); }
+  .rail [aria-current] { color: #0a0a12; background: var(--accent); border-color: var(--accent); }
+  .slide .walk svg { max-width: 800px; max-height: 43vh; margin: 0; }
+  .walk svg g { transition: transform .8s cubic-bezier(.4, 0, .2, 1), opacity .5s; }
+  .walk svg rect { transition: width .8s cubic-bezier(.4, 0, .2, 1), height .8s cubic-bezier(.4, 0, .2, 1), fill .4s, stroke .4s; }
+  .walk svg .arc { fill: none; stroke: rgba(255, 255, 255, .5); stroke-width: 2; animation: in .5s ease both; }
+  .walk .op { min-height: 1.5em; margin: 10px 0 2px; font: 600 clamp(15px, 1.7vw, 20px)/1.5 var(--mono); color: var(--text); }
+  .walk .say { min-height: 3.2em; margin: 0; }
+  @media (max-width: 640px) { .slide .walk svg text { font-size: 22px; } }
+
+  /* try it */
+  .knob { display: grid; grid-template-columns: 5.5em 1fr 4em; gap: 14px; align-items: center; font: 14px/1.4 var(--mono); }
+  .knob input { width: 100%; min-height: 40px; } .knob output { text-align: right; font-variant-numeric: tabular-nums; }
+  #w0 { accent-color: #e8a35c; } #w1 { accent-color: #aeb8ff; }
+  .bits { display: flex; gap: 6px; margin-top: 20px; }
+  .bits i { flex: 1 1 0; max-width: 64px; aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px; font: 600 18px/1 var(--mono); color: #0a0a12; background: #aeb8ff; }
+  .bits i.lo { background: #e8a35c; } .bits i:nth-child(5) { margin-left: 10px; }
+  #line .snap { transition: transform .2s ease; }
+
+  /* what is inside */
+  .blocks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(max(140px, 20%), 1fr)); }
+  .blocks li { min-height: 76px; padding: 12px; display: grid; place-items: center; text-align: center; border-radius: 12px; font: 600 14px/1.3 var(--sans); animation: in .5s ease both; }
+  .blocks li { background: var(--accent); color: #0a0a12; }
+  .group + .blocks ~ .blocks li { animation-delay: .4s; }
+  .group { font: 13px/1.4 var(--mono); color: var(--muted); margin: 22px 0 10px; }
+
+  .paused *, .paused *::after { animation-play-state: paused !important; }
+  /* with motion off, every loop shows its end state */
+  @media (prefers-reduced-motion: reduce) {
+    .slide *, .slide *::after { animation: none !important; transition: none !important; }
+    .cells i { opacity: 0; }
+    .cells i:nth-child(16n+1), .cells i:nth-child(16n+2), .cells i:nth-child(16n+3), .cells i:nth-child(16n+4) { opacity: 1; transform: translate(calc(var(--r) * 4 * (100% + var(--g))), calc(var(--r) * -1 * (100% + var(--g)))); }
+    .drop { transform: translate(var(--s), 120px); } .shrink b { transform: scale(.628); }
+    .r144 { transform: scaleX(.42); } .r100 { transform: scaleX(.286); }
+    #pause { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar"><a href="../../#int4">← Xiaojie Deng</a><span class="deck-title">INT4 quantization</span></header>
+<div class="progress" aria-hidden="true"><span></span></div>
+
+<main class="deck">
+  <section class="slide">
+    <p class="kicker">2026 · PyTorch and C++17</p>
+    <h1>Four weights in two bytes.</h1>
+    <div><div class="cells" role="img" aria-label="Animation: four weights that fill 64 bits shrink to fill 16 bits."><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+    <p class="cap">One square is one bit. One color is one weight.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 1 · Llama 3.2-1B in PyTorch</p>
+    <h2>Each weight moves to the nearest of 16 steps.</h2>
+    <div class="two">
+      <svg id="steps" viewBox="0 0 480 160" role="img" aria-label="Animation: weights drop onto a line with 16 steps and each one lands on the closest step."></svg>
+      <div>
+        <div class="shrink" role="img" aria-label="Stored model size falls from 2,858 MB to 1,127 MB."><b></b></div>
+        <p class="cap">Stored model: 2,858 → 1,127 MB</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 1 · one call of the PyTorch layer</p>
+    <h2>Every call rebuilds the full matrix.</h2>
+    <div class="walk" id="call"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 1 · measured</p>
+    <h2>So it ran slower and needed more memory.</h2>
+    <div class="two">
+      <div>
+        <div class="bars" role="img" aria-label="Runtime: FP16 1.44 seconds, INT4 3.41 seconds.">
+          <span>FP16</span><i><b class="r144"></b></i><span>1.44 s</span>
+          <span>INT4</span><i class="q"><b class="r341"></b></i><span>3.41 s</span>
+        </div>
+        <p class="cap">Runtime, played at real speed</p>
+      </div>
+      <div>
+        <div class="bars" role="img" aria-label="Peak memory: FP16 3,072 MB, INT4 4,541 MB.">
+          <span>FP16</span><i><b class="grow" style="--w:67.6%"></b></i><span>3,072 MB</span>
+          <span>INT4</span><i class="q"><b class="grow"></b></i><span>4,541 MB</span>
+        </div>
+        <p class="cap">Peak memory</p>
+      </div>
+    </div>
+    <p class="note" style="margin-top:22px">Batch size 1, 256 input tokens, 32 output tokens.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · a separate C++17 project, team of three</p>
+    <h2>From four floats to two bytes.</h2>
+    <div class="walk" id="quant"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Try it · two weights, one byte</p>
+    <h2>Move the weights.</h2>
+    <div class="two">
+      <div>
+        <label class="knob"><span>Weight 1</span><input id="w0" type="range" min="-1" max="1" step="0.01" value="1"><output id="o0" for="w0"></output></label>
+        <label class="knob"><span>Weight 2</span><input id="w1" type="range" min="-1" max="1" step="0.01" value="-0.55"><output id="o1" for="w1"></output></label>
+        <div class="bits" id="bits" aria-hidden="true"></div>
+      </div>
+      <svg id="line" viewBox="0 0 480 150" aria-hidden="true"></svg>
+    </div>
+    <p class="cap" id="sum" role="status"></p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · scalar kernel</p>
+    <h2>Multiply straight from the packed bytes.</h2>
+    <div class="walk" id="mul"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · blocked kernel</p>
+    <h2>Decode a tile once, then reuse it.</h2>
+    <div class="walk" id="tile"></div>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · Hadamard rotation</p>
+    <h2>Spread one loud value before rounding.</h2>
+    <div class="walk" id="rot"></div>
+    <p class="note">Error measured on 1024 × 1024 weights, 8 input rows, 1% of the inputs 10× larger. Without outliers, rotation makes no difference.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">Part 2 · measured</p>
+    <h2>Much smaller. Still slower.</h2>
+    <div class="two">
+      <div>
+        <div class="bars" role="img" aria-label="INT4 weights take 7.9 times less storage than FP32.">
+          <span>FP32</span><i><b class="grow"></b></i><span></span>
+          <span>INT4</span><i class="q"><b class="grow" style="--w:12.7%"></b></i><span>7.9× less</span>
+        </div>
+        <p class="cap">Weight storage</p>
+        <div class="bars" role="img" aria-label="Buffers at the peak of one call: FP32 4.26 MB, INT4 0.63 MB.">
+          <span>FP32</span><i><b class="grow"></b></i><span>4.26 MB</span>
+          <span>INT4</span><i class="q"><b class="grow" style="--w:14.8%"></b></i><span>0.63 MB</span>
+        </div>
+        <p class="cap">Buffers at the peak of one call</p>
+      </div>
+      <div>
+        <div class="bars" role="img" aria-label="One call takes 3 to 4 times longer in INT4 than in plain FP32.">
+          <span>FP32</span><i><b class="r100"></b></i><span></span>
+          <span>INT4</span><i class="q"><b class="r350"></b></i><span>3 to 4×</span>
+        </div>
+        <p class="cap">Time per call, slowed down and drawn at 3.5×</p>
+      </div>
+    </div>
+    <p class="note" style="margin-top:22px">1024 × 1024 weights, 8 input rows, one CPU thread, no hand-written SIMD. Memory is counted from buffer sizes.</p>
+  </section>
+
+  <section class="slide">
+    <p class="kicker">What is inside</p>
+    <h2>All the pieces.</h2>
+    <div>
+      <p class="group" style="margin-top:0">PyTorch · solo, inside a provided Llama codebase</p>
+      <ul class="blocks"><li>Quantizer</li><li>Packing</li><li>INT4 layer</li></ul>
+      <p class="group">C++17 · team of three</p>
+      <ul class="blocks"><li>Matrix type</li><li>4-bit storage</li><li>Quantizer</li><li>Scalar kernel</li><li>Blocked kernel</li><li>Hadamard rotation</li><li>Command-line tool</li><li>Benchmark</li></ul>
+      <p class="note" style="margin-top:22px">AI coding tools helped with the PyTorch code, and Codex with parts of the C++ code. The library was tested on generated matrices. It does not run Llama.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="controls" aria-label="Slides">
+  <button class="btn" id="prev" type="button" aria-label="Previous slide">←</button>
+  <span class="count" id="count" aria-live="polite"></span>
+  <button class="btn" id="next" type="button" aria-label="Next slide">→</button>
+  <button class="btn" id="pause" type="button" aria-pressed="false">Pause</button>
+  <span class="hint">← → keys</span>
+</nav>
+<script src="../deck.js"></script>
+<script>
+(function () {
+  // Same rules as include/int4/core.hpp: scale = max|w| / 7, round half away from zero, first value in the low nibble.
+  function pack(a, b) {
+    var max = Math.max(Math.abs(a), Math.abs(b)), scale = max ? max / 7 : 1;
+    var codes = [a, b].map(function (w) {
+      var q = w / scale;
+      return Math.max(-7, Math.min(7, Math.sign(q) * Math.floor(Math.abs(q) + 0.5))) || 0;
+    });
+    return { scale: scale, codes: codes, byte: (codes[0] & 15) | ((codes[1] & 15) << 4) };
+  }
+  console.assert(pack(7, -4).byte === 0xC7 && pack(7, -1).byte === 0xF7 && pack(0, 0).byte === 0, 'pack() no longer matches the C++ byte layout');
+  var $ = function (id) { return document.getElementById(id); };
+  var num = function (x) { return (x < 0 ? '−' : '') + Math.abs(x).toFixed(2); };
+  var still = matchMedia('(prefers-reduced-motion: reduce)');
+  function axis(n, gap) {
+    var t = '<path d="M30 120H450" stroke="rgba(255,255,255,.3)"/>';
+    for (var i = 0; i < n; i++) t += '<path d="M' + (30 + i * gap) + ' 112v16" stroke="rgba(255,255,255,.5)"/>';
+    return t;
+  }
+
+  $('steps').innerHTML = axis(16, 28) + '<text x="30" y="152" text-anchor="middle">0</text><text x="450" y="152" text-anchor="middle">15</text>' +
+    [0, 1.4, 3.3, 4.6, 6.7, 8.4, 9.6, 11.3, 12.7, 15].map(function (v, i) {
+      return '<circle class="drop" r="9" fill="' + ['#6f8cff', '#e8a35c', '#7fd6a4', '#c9a0f0'][i % 4] + '" style="--x:' + (30 + v * 28) + 'px;--s:' + (30 + Math.round(v) * 28) + 'px"/>';
+    }).join('');
+
+  var minus = function (v) { return String(v).replace('-', '−'); };
+  var bin4 = function (c) { return (c & 15).toString(2).padStart(4, '0'); };
+  var hex = function (b) { return '0x' + b.toString(16).toUpperCase().padStart(2, '0'); };
+  var COL = { x: ['#e8a35c', '#0a0a12'], w: ['#aeb8ff', '#0a0a12'], out: ['#7fd6a4', '#0a0a12'], dim: ['#262b40', '#c9cde0'], hot: ['#ffffff', '#0a0a12'], none: ['transparent', '#c9cde0'] };
+
+  // A walk is a list of steps. Each step lists its boxes by key; a box that keeps its key moves to its new place.
+  // Box: [key, x, y, width, height, text, color, key of the box it comes out of]
+  function walk(id, steps) {
+    var root = $(id), NS = 'http://www.w3.org/2000/svg', live = {}, cur = -1, auto = true, wait = 0;
+    root.innerHTML = '<ol class="rail">' + steps.map(function (s, i) { return '<li><button type="button">' + (i + 1) + ' ' + s.name + '</button></li>'; }).join('') +
+      '</ol><svg viewBox="10 0 630 330" preserveAspectRatio="xMinYMin meet" aria-hidden="true"></svg><p class="op"></p><p class="say"></p>';
+    var svg = root.querySelector('svg'), btn = root.querySelectorAll('button'), op = root.querySelector('.op'), say = root.querySelector('.say');
+    function place(g, b) {
+      var c = COL[b[6] || 'dim'], r = g.firstChild, t = g.lastChild;
+      g.style.transform = 'translate(' + b[1] + 'px,' + b[2] + 'px)';
+      r.style.width = b[3] + 'px'; r.style.height = b[4] + 'px'; r.style.fill = c[0];
+      t.textContent = b[5] === undefined ? '' : b[5];
+      t.setAttribute('x', b[3] / 2); t.setAttribute('y', b[4] / 2 + 7);
+      t.style.fill = c[1];
+    }
+    function go(i) {
+      if (i === cur) return;
+      cur = i; wait = 0;
+      var s = steps[i], want = {};
+      [].forEach.call(svg.querySelectorAll('.arc'), function (e) { e.remove(); });
+      s.boxes.forEach(function (b) {
+        want[b[0]] = 1;
+        var g = live[b[0]], src = live[b[7]];
+        if (!g) {
+          g = live[b[0]] = document.createElementNS(NS, 'g');
+          g.appendChild(document.createElementNS(NS, 'rect')).setAttribute('rx', 6);
+          g.appendChild(document.createElementNS(NS, 'text')).setAttribute('text-anchor', 'middle');
+          g.style.opacity = 0;
+          place(g, src ? [0, src.box[1], src.box[2], b[3], b[4], b[5], b[6]] : b);
+          svg.appendChild(g); g.getBoundingClientRect();
+        }
+        g.style.opacity = 1; g.box = b; place(g, b);
+      });
+      Object.keys(live).forEach(function (k) {
+        if (want[k]) return;
+        var g = live[k]; delete live[k];
+        g.style.opacity = 0; setTimeout(function () { g.remove(); }, 500);
+      });
+      (s.arcs || []).forEach(function (d) { var e = document.createElementNS(NS, 'path'); e.setAttribute('class', 'arc'); e.setAttribute('d', d); svg.appendChild(e); });
+      op.textContent = s.op; say.textContent = s.say;
+      [].forEach.call(btn, function (e, k) { if (k === i) e.setAttribute('aria-current', 'step'); else e.removeAttribute('aria-current'); });
+    }
+    [].forEach.call(btn, function (e, i) { e.addEventListener('click', function () { auto = false; say.setAttribute('aria-live', 'polite'); go(i); }); });
+    go(0);
+    setInterval(function () {
+      if (!root.offsetParent) { auto = true; say.removeAttribute('aria-live'); go(0); return; }
+      if (!auto || still.matches || document.body.classList.contains('paused')) return;
+      wait += 200;
+      if (wait >= (cur === steps.length - 1 ? 7000 : 3600)) go((cur + 1) % steps.length);
+    }, 200);
+  }
+  var sum = function (a) { return a.reduce(function (p, c) { return p + c; }, 0); };
+  var clean = function (v, d) { return minus(+v.toFixed(d)); };
+
+  // Part 1. One group with zero point 7 and scale 0.04, as in dequantize_packed(). Box width follows the bit width.
+  (function () {
+    var c = [0, 15, 9, 3], x = [1, 2, -1, 3], f = c.map(function (v) { return (v - 7) * 0.04; }), y = sum(f.map(function (v, i) { return v * x[i]; }));
+    var packed = [['b0', 20, 20, 72, 44, '0|15', 'w'], ['b1', 98, 20, 72, 44, '9|3', 'w']];
+    var codes = c.map(function (v, i) { return ['c' + i, 20 + i * 42, 90, 36, 44, v, 'w', 'b' + (i >> 1)]; });
+    var full = function (col) { return f.map(function (v, i) { return ['f' + i, 20 + i * 152, 160, 144, 44, num(v), col, 'c' + i]; }); };
+    var xs = x.map(function (v, i) { return ['x' + i, 20 + i * 152, 214, 144, 44, minus(v), 'x']; });
+    walk('call', [
+      { name: 'Stored', op: '4 weights = 2 bytes', say: 'The layer keeps two codes in each byte. Box width shows how many bits a value takes.', boxes: packed },
+      { name: 'Split', op: 'byte & 15   and   byte >> 4', say: 'A call starts by cutting every byte back into two codes.', boxes: packed.concat(codes) },
+      { name: 'Rebuild', op: '(15 − 7) × 0.04 = 0.32', say: 'Subtract the zero point and multiply by the scale. Now the whole matrix exists again in 16 bits, next to the packed copy.', boxes: packed.concat(codes, full('dim')) },
+      { name: 'Multiply', op: 'output = ' + num(y), say: 'Only now does the normal floating-point multiplication run.', boxes: packed.concat(full('dim'), xs, [['y', 20, 276, 144, 44, num(y), 'out']]) },
+      { name: 'Throw away', op: 'next call: start again at step 2', say: 'The rebuilt weights are dropped, and the next call repeats all of it.', boxes: packed.concat([['y', 20, 276, 144, 44, num(y), 'out']]) }
+    ]);
+  })();
+
+  // Part 2. The same four inputs run through quantizing, packing and multiplying.
+  var xf = [0.70, -0.41, 0.12, -0.28], wf = [0.15, -0.11, 0.35, 0.24];
+  function codesOf(v) {
+    var s = Math.max.apply(null, v.map(Math.abs)) / 7;
+    return { s: s, q: v.map(function (a) { return a / s; }), c: v.map(function (a) { var q = +(a / s).toFixed(9); return Math.sign(q) * Math.floor(Math.abs(q) + 0.5); }) };
+  }
+  var QX = codesOf(xf), QW = codesOf(wf);
+  var bytes = [0, 2].map(function (i) { return (QX.c[i] & 15) | ((QX.c[i + 1] & 15) << 4); });
+  (function () {
+    var at = function (txt, col, hot) { return txt.map(function (v, i) { return ['v' + i, 20 + i * 152, 90, 144, 54, v, i === hot ? 'hot' : col]; }); };
+    var scale = ['s', 248, 210, 144, 54, '÷ ' + QX.s.toFixed(2), 'none'];
+    var bits = QX.c.map(bin4);
+    walk('quant', [
+      { name: 'Floats', op: '4 values × 32 bits = 16 bytes', say: 'One row of the input matrix.', boxes: at(xf.map(num), 'x') },
+      { name: 'Largest', op: 'max |x| = 0.70', say: 'Find the value furthest from zero.', boxes: at(xf.map(num), 'x', 0) },
+      { name: 'Scale', op: '0.70 ÷ 7 = 0.10', say: 'Codes run from −7 to 7, so the largest value must land on 7. The row shares this one scale.', boxes: at(xf.map(num), 'x', 0).concat([scale]) },
+      { name: 'Divide', op: '−0.41 ÷ 0.10 = −4.1', say: 'Divide every value by the scale.', boxes: at(QX.q.map(function (v) { return minus(v.toFixed(1)); }), 'x').concat([scale]) },
+      { name: 'Round', op: '−4.1 → −4', say: 'Round to a whole number. This is the only place where detail is lost.', boxes: at(QX.c.map(minus), 'x').concat([scale]) },
+      { name: 'Binary', op: '−4 + 16 = 12 = 1100', say: 'Write each code in 4 bits. A negative code gets 16 added first, so its top bit is 1.', boxes: QX.c.map(function (v, i) { return ['v' + i, 56 + i * 152, 90, 72, 54, bits[i], 'x']; }) },
+      { name: 'Pack', op: '(1100 << 4) | 0111 = ' + hex(bytes[0]), say: 'Move the second code four places left and join it with the first. 16 bytes became 2, plus one scale.',
+        boxes: [0, 1, 2, 3].map(function (i) { return ['v' + i, (i < 2 ? 130 : 366) + (i % 2 ? 0 : 74), 90, 72, 54, bits[i], 'x']; }).concat(bytes.map(function (b, i) { return ['h' + i, 130 + i * 236, 160, 146, 54, hex(b), 'none']; })) }
+    ]);
+  })();
+
+  (function () {
+    var bits = QX.c.map(bin4), prod = QX.c.map(function (c, i) { return c * QW.c[i]; }), S = sum(prod), y = S * QX.s * QW.s;
+    var exact = sum(xf.map(function (v, i) { return v * wf[i]; }));
+    var top = function (hot) { return [0, 1, 2, 3].map(function (i) { return ['v' + i, 20 + (i >> 1) * 170 + (i % 2 ? 0 : 74), 14, 72, 46, bits[i], i === hot ? 'hot' : 'x']; }); };
+    var W = QW.c.map(function (c, i) { return ['w' + i, 20 + i * 152, 166, 144, 46, minus(c), 'w']; });
+    var code = function (n, txt) { return QX.c.slice(0, n).map(function (c, i) { return ['c' + i, 20 + i * 152, 112, 144, 46, txt || minus(c), 'x', 'v' + i]; }); };
+    var one = function (t) { return ['c1', 172, 112, 144, 46, t, 'x', 'v1']; };
+    var P = prod.map(function (p, i) { return ['p' + i, 20 + i * 152, 220, 144, 46, minus(p), 'dim', 'w' + i]; });
+    walk('mul', [
+      { name: 'Packed', op: hex(bytes[0]) + '   ' + hex(bytes[1]), say: 'Orange: the packed input row. Blue: the codes of one weight column, which sit packed in memory the same way.', boxes: top().concat(W) },
+      { name: 'Cut', op: '(' + hex(bytes[0]) + ' >> 4) & 15 = 12', say: 'Take one code out of its byte: shift right, keep the last four bits.', boxes: top(1).concat(W, [one('12')]) },
+      { name: 'Sign', op: '12 − 16 = −4', say: 'Codes of 8 and above are negative, so 16 comes off again.', boxes: top(1).concat(W, [one('−4')]) },
+      { name: 'Multiply', op: '−4 × −2 = 8', say: 'Two small whole numbers. No floating point here.', boxes: top(1).concat(W, [one('−4'), P[1]]) },
+      { name: 'Add', op: prod.map(minus).join(' + ').replace(/\+ −/g, '− ') + ' = ' + S, say: 'Do the same for every pair and keep one running 32-bit total.', boxes: top().concat(code(4), W, P, [['s', 20, 276, 600, 46, 'sum = ' + S, 'dim']]) },
+      { name: 'Scale once', op: S + ' × 0.10 × 0.05 = ' + y.toFixed(3), say: 'One conversion per output. With the original floats the answer is ' + exact.toFixed(3) + '; the gap is the cost of rounding.', boxes: top().concat(W, [['s', 20, 276, 600, 46, y.toFixed(3), 'out']]) }
+    ]);
+  })();
+
+  (function () {
+    var T = [[7, 1, -3, 5], [-1, 6, 2, -7], [4, -5, 7, 0], [3, 2, -6, 1]];
+    var pk = [], sc = [];
+    T.forEach(function (r, i) {
+      [0, 2].forEach(function (j) { pk.push(['b' + i + j, 10 + j * 32, 34 + i * 42, 58, 36, ((r[j] & 15) | (r[j + 1] & 15) << 4).toString(16).toUpperCase().padStart(2, '0'), 'w']); });
+      r.forEach(function (v, j) { sc.push(['t' + i + j, 190 + j * 48, 34 + i * 42, 42, 36, minus(v), 'w', 'b' + i + (j & 2)]); });
+    });
+    var head = [['h1', 10, 0, 122, 28, 'packed', 'none'], ['h3', 430, 0, 200, 28, 'input rows', 'none']], h2 = ['h2', 190, 0, 186, 28, 'buffer', 'none'];
+    var rows = function (n) { return [0, 1, 2, 3].map(function (i) { return ['r' + i, 430, 34 + i * 42, 200, 36, 'row ' + (i + 1) + (i < n ? ' ✓' : ''), i === n - 1 ? 'hot' : i < n ? 'x' : 'dim']; }); };
+    var bar = function (n) { return [['l1', 0, 222, 180, 40, 'one at a time', 'none'], ['l2', 0, 272, 180, 40, 'with a tile', 'none'], ['q1', 190, 222, Math.max(46, n * 110), 40, n * 16, 'dim'], ['q2', 190, 272, 110, 40, 16, 'w']]; };
+    walk('tile', [
+      { name: 'Packed tile', op: '4 × 4 weights = 8 bytes', say: 'Take a small square of the packed weight matrix.', boxes: head.concat(pk, rows(0)) },
+      { name: 'Decode', op: '1 byte → 2 codes', say: 'Unpack it once into a small buffer. A lookup table turns each byte into two codes.', boxes: head.concat([h2], pk, sc, rows(0)) },
+      { name: 'Row 1', op: 'total += input × tile', say: 'The first input row multiplies with the decoded tile. The bars count how often a weight is decoded.', boxes: head.concat([h2], pk, sc, rows(1), bar(1)) },
+      { name: 'Row 2', op: 'decoded: 32 vs 16', say: 'The second row uses the same buffer. The one-at-a-time kernel decodes every weight again.', boxes: head.concat([h2], pk, sc, rows(2), bar(2)) },
+      { name: 'All rows', op: 'decoded: 64 vs 16', say: 'The buffer is then reused for the next tile. With 8 rows and 32 × 32 tiles, the kernel ran 6.7× faster and gave identical sums.', boxes: head.concat([h2], pk, sc, rows(4), bar(4)) }
+    ]);
+  })();
+
+  // Same butterfly as transform() in hadamard.hpp.
+  (function () {
+    var v0 = [0.5, -0.6, 0.4, 10, -0.3, 0.6, -0.7, 0.3], sg = [1, -1, 1, -1, 1, 1, -1, 1];
+    var v1 = v0.map(function (v, i) { return v * sg[i]; });
+    var fly = function (a, h) { return a.map(function (v, i) { return i & h ? a[i - h] - v : v + a[i + h]; }); };
+    var v2 = fly(v1, 1), v3 = fly(v2, 2), v4 = fly(v3, 4), v5 = v4.map(function (v) { return v / Math.sqrt(8); });
+    var kept = function (v) { return codesOf(v).c.filter(Boolean).length; };
+    var draw = function (v, txt, zero) {
+      return v.map(function (a, i) { var h = Math.max(2, Math.abs(a) * 11); return ['b' + i, 14 + i * 78, a < 0 ? 156 : 156 - h, 66, h, '', zero && zero[i] === 0 ? 'dim' : i === 3 && v === v0 || i === 3 && v === v1 ? 'x' : 'w']; })
+        .concat(v.map(function (a, i) { return ['n' + i, 14 + i * 78, 294, 66, 34, (txt || v.map(function (z) { return clean(z, 1); }))[i], 'none']; }));
+    };
+    var arcs = function (h) {
+      return [0, 1, 2, 3, 4, 5, 6, 7].filter(function (i) { return !(i & h); }).map(function (i) { var a = 47 + i * 78, b = a + h * 78; return 'M' + a + ' 14Q' + (a + b) / 2 + ' ' + (-8) + ' ' + b + ' 14'; });
+    };
+    var c0 = codesOf(v0).c, c5 = codesOf(v5).c;
+    walk('rot', [
+      { name: 'Problem', op: 'codes: ' + c0.map(minus).join(' '), say: 'One value is much larger, so it sets the scale. Only ' + kept(v0) + ' of 8 values survives rounding.', boxes: draw(v0, null, c0) },
+      { name: 'Flip signs', op: 'multiply by +1 or −1', say: 'Flip some signs at random. Only the signs are stored, one byte each.', boxes: draw(v1) },
+      { name: 'Neighbors', op: '(a, b) → (a + b, a − b)', say: 'Replace each pair with its sum and its difference. The large value is now in two places.', boxes: draw(v2), arcs: arcs(1) },
+      { name: 'Two apart', op: '(a, b) → (a + b, a − b)', say: 'Same step, partners two places apart. Now it is in four.', boxes: draw(v3), arcs: arcs(2) },
+      { name: 'Four apart', op: '(a, b) → (a + b, a − b)', say: 'Once more, four apart. Every place now holds a share.', boxes: draw(v4), arcs: arcs(4) },
+      { name: 'Shrink', op: '÷ √8', say: 'Divide by the square root of the length to undo the growth.', boxes: draw(v5) },
+      { name: 'Round', op: 'codes: ' + c5.map(minus).join(' '), say: 'Now ' + kept(v5) + ' of 8 survive. The weights get the matching rotation, so the product stays the same. Measured error: 0.56 → 0.20.', boxes: draw(v5, c5.map(minus), c5) }
+    ]);
+    // The rotation keeps dot products: rotate a second vector the same way and compare.
+    var u = [1, 2, -1, 0.5, 3, -2, 1, 1], r = fly(fly(fly(u.map(function (z, i) { return z * sg[i]; }), 1), 2), 4).map(function (z) { return z / Math.sqrt(8); });
+    var dot = function (a, b) { return sum(a.map(function (z, i) { return z * b[i]; })); };
+    console.assert(Math.abs(dot(u, v0) - dot(r, v5)) < 1e-9, 'rotation changed the product');
+  })();
+  console.assert(QX.c.join() === '7,-4,1,-3' && QW.c.join() === '3,-2,7,5' && bytes.join() === '199,209', 'worked example changed');
+
+  $('pause').addEventListener('click', function () {
+    var on = document.body.classList.toggle('paused');
+    this.setAttribute('aria-pressed', on);
+  });
+
+  $('line').innerHTML = axis(15, 30) + '<text x="30" y="150" text-anchor="middle">−7</text><text x="240" y="150" text-anchor="middle">0</text><text x="450" y="150" text-anchor="middle">7</text>' +
+    ['#e8a35c', '#aeb8ff'].map(function (c, i) {
+      var y = 40 + i * 36;
+      return '<g><path class="link" stroke="' + c + '" stroke-dasharray="3 4"/><circle class="real" r="8" cy="' + y + '" fill="none" stroke="' + c + '" stroke-width="2"/><circle class="snap" r="9" cy="120" fill="' + c + '"/></g>';
+    }).join('');
+  function draw() {
+    var w = [+$('w0').value, +$('w1').value], p = pack(w[0], w[1]);
+    var bin = p.byte.toString(2).padStart(8, '0');
+    $('o0').textContent = num(w[0]); $('o1').textContent = num(w[1]);
+    $('bits').innerHTML = bin.split('').map(function (c, i) { return '<i' + (i > 3 ? ' class="lo"' : '') + '>' + c + '</i>'; }).join('');
+    [].forEach.call($('line').querySelectorAll('g'), function (g, i) {
+      var real = 240 + w[i] / p.scale * 30, snap = 240 + p.codes[i] * 30;
+      g.querySelector('.real').setAttribute('cx', real);
+      g.querySelector('.snap').style.transform = 'translateX(' + snap + 'px)';
+      g.querySelector('.link').setAttribute('d', 'M' + real + ' ' + (48 + i * 36) + 'L' + snap + ' 111');
+    });
+    $('sum').textContent = 'Codes ' + minus(p.codes[0]) + ' and ' + minus(p.codes[1]) + ' share one byte: 0x' + p.byte.toString(16).toUpperCase().padStart(2, '0');
+  }
+  $('w0').addEventListener('input', draw); $('w1').addEventListener('input', draw);
+  draw();
+})();
+</script>
+</body>
+</html>
